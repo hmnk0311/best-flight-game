@@ -2,14 +2,19 @@
 // step reads. Nothing here touches the aeroplane directly: keys only set
 // flags, so the same input path serves live play, the pause menu and the
 // staged screenshot scenes (which simply never receive a key).
+//
+// Mouse steering is deliberate: it applies only while the pointer button
+// is held down over the canvas, and positions are measured against the
+// canvas itself, so letterboxing never skews the mapping. Releasing the
+// button hands the stick straight back to the keys.
 
-export function createInput() {
+export function createInput(canvas) {
   const keys = new Set();
   const state = {
     keys,
     mouseX: 0.5,       // pointer position across the canvas, 0..1
     mouseY: 0.5,
-    mouseSeen: false,  // mouse steering wakes up on the first real move
+    mouseDown: false,  // mouse steering applies only while held
     wheelThrottle: 0,  // accumulated wheel notches since last frame
     pressed: new Set(), // keys that went down this frame (edge triggers)
   };
@@ -22,14 +27,15 @@ export function createInput() {
     keys.add(ev.code);
   });
   window.addEventListener('keyup', (ev) => keys.delete(ev.code));
-  window.addEventListener('blur', () => keys.clear());
+  window.addEventListener('blur', () => { keys.clear(); state.mouseDown = false; });
 
   window.addEventListener('mousemove', (ev) => {
-    const rect = document.body.getBoundingClientRect();
+    const rect = canvas.getBoundingClientRect();
     state.mouseX = (ev.clientX - rect.left) / Math.max(1, rect.width);
     state.mouseY = (ev.clientY - rect.top) / Math.max(1, rect.height);
-    state.mouseSeen = true;
   });
+  canvas.addEventListener('pointerdown', () => { state.mouseDown = true; });
+  window.addEventListener('pointerup', () => { state.mouseDown = false; });
   window.addEventListener('wheel', (ev) => {
     state.wheelThrottle += ev.deltaY < 0 ? 1 : -1;
   }, { passive: true });

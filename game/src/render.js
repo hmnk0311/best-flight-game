@@ -23,13 +23,17 @@ export function updateCamera(cam, plane, dt) {
   while (dy > Math.PI) dy -= Math.PI * 2;
   while (dy < -Math.PI) dy += Math.PI * 2;
   cam.yaw += dy * clamp(dt * 3.4, 0, 1);
-  cam.pitch += ((plane.pitch * 0.55 - 0.04) - cam.pitch) * clamp(dt * 3.0, 0, 1);
   const back = 34, up = 11;
-  cam.x = plane.x - Math.sin(cam.yaw) * Math.cos(cam.pitch) * back;
-  cam.z = plane.z - Math.cos(cam.yaw) * Math.cos(cam.pitch) * back;
-  cam.y = plane.y + up - Math.sin(cam.pitch) * back;
+  cam.x = plane.x - Math.sin(cam.yaw) * back;
+  cam.z = plane.z - Math.cos(cam.yaw) * back;
+  cam.y = plane.y + up;
   const floor = groundHeight(cam.x, cam.z) + 5;
   if (cam.y < floor) cam.y = floor;
+  // Aim at the aeroplane, not parallel to her: the camera sits above
+  // her, so a level gaze would push her to the bottom of the frame.
+  // The aim point sits a touch high, keeping her just below centre.
+  const aimPitch = Math.atan2((plane.y + 1) - cam.y, back) + 0.075;
+  cam.pitch += (aimPitch - cam.pitch) * clamp(dt * 3.0, 0, 1);
   cam.shake = Math.max(0, cam.shake - dt * 2.2);
 }
 
@@ -164,6 +168,32 @@ export function drawWorld(ctx, cam, plane, scenery, rings, w, h, time) {
   drawRunway(items, ctx, project, WORLD.homeRunway, false);
   drawRunway(items, ctx, project, WORLD.farRunway, true);
 
+  // The gorge bridge: a deck on two piers across the river, carrying the
+  // valley road. It is the one landmark a low gorge run passes under.
+  {
+    const b = scenery.bridge;
+    const deckY = groundHeight(b.x, b.z) + 21;
+    const span = 200, hw = 8;
+    const quad = (pts, fill) => {
+      if (pts.some((p) => !p)) return;
+      items.push({
+        depth: Math.min(...pts.map((p) => p.depth)) - 3,
+        draw() {
+          ctx.fillStyle = fill;
+          ctx.beginPath();
+          pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+          ctx.closePath(); ctx.fill();
+        },
+      });
+    };
+    quad([project(b.x - span, deckY, b.z - hw), project(b.x + span, deckY, b.z - hw), project(b.x + span, deckY, b.z + hw), project(b.x - span, deckY, b.z + hw)], '#8a8d90');
+    quad([project(b.x - span, deckY - 3, b.z + hw), project(b.x + span, deckY - 3, b.z + hw), project(b.x + span, deckY, b.z + hw), project(b.x - span, deckY, b.z + hw)], '#6f7276');
+    for (const px of [b.x - 95, b.x + 95]) {
+      const gy = groundHeight(px, b.z);
+      quad([project(px - 5, gy, b.z + 5), project(px + 5, gy, b.z + 5), project(px + 5, deckY - 3, b.z + 5), project(px - 5, deckY - 3, b.z + 5)], '#7c7f83');
+    }
+  }
+
   // Rings: the next one burns amber and pulses; flown ones fade to green,
   // missed ones to grey.
   for (const ring of rings) {
@@ -296,11 +326,13 @@ function drawRunway(items, ctx, project, rwy, isDestination) {
   const cx = rwy.x, cz = rwy.z, hl = rwy.len / 2, hw = rwy.wid / 2;
   const gy = groundHeight(cx, cz) + 0.35;
   const SEG = 85;
-  const quadItem = (pts, fill) => {
+  const quadItem = (pts, fill, bias = -4) => {
     if (pts.some((p) => !p)) return;
     // Slightly nearer than the terrain tile at the same place, so the
-    // asphalt always paints over the flattened pad it sits on.
-    const depth = Math.min(...pts.map((p) => p.depth)) - 4;
+    // asphalt always paints over the flattened pad it sits on. Markings
+    // take a stronger bias: they must paint after their own segment's
+    // asphalt, whose nearest corner is closer than the marking itself.
+    const depth = Math.min(...pts.map((p) => p.depth)) + bias;
     items.push({
       depth,
       draw() {
@@ -311,8 +343,8 @@ function drawRunway(items, ctx, project, rwy, isDestination) {
       },
     });
   };
-  const quad = (x0, z0, x1, z1, x2, z2, x3, z3, fill) =>
-    quadItem([project(x0, gy, z0), project(x1, gy, z1), project(x2, gy, z2), project(x3, gy, z3)], fill);
+  const quad = (x0, z0, x1, z1, x2, z2, x3, z3, fill, bias) =>
+    quadItem([project(x0, gy, z0), project(x1, gy, z1), project(x2, gy, z2), project(x3, gy, z3)], fill, bias);
 
   for (let z = cz - hl; z < cz + hl; z += SEG) {
     const z1 = Math.min(z + SEG, cz + hl);
@@ -320,7 +352,7 @@ function drawRunway(items, ctx, project, rwy, isDestination) {
     quad(cx - hw, z, cx + hw, z, cx + hw, z1, cx - hw, z1, '#3d4147');
     // Centreline dashes inside this segment.
     for (let dz = 6; dz < SEG - 20; dz += 46) {
-      quad(cx - 0.8, z + dz, cx + 0.8, z + dz, cx + 0.8, z + dz + 22, cx - 0.8, z + dz + 22, '#eef1f3');
+      quad(cx - 0.8, z + dz, cx + 0.8, z + dz, cx + 0.8, z + dz + 22, cx - 0.8, z + dz + 22, '#eef1f3', -12);
     }
     // Edge lights down both sides of this segment.
     for (const sx of [-hw - 2, hw + 2]) {
@@ -339,8 +371,8 @@ function drawRunway(items, ctx, project, rwy, isDestination) {
   // Threshold bars at both ends.
   for (let i = 0; i < 8; i++) {
     const bx = cx - hw + 3 + i * ((rwy.wid - 6) / 8);
-    quad(bx, cz - hl + 6, bx + 2.4, cz - hl + 6, bx + 2.4, cz - hl + 30, bx, cz - hl + 30, '#eef1f3');
-    quad(bx, cz + hl - 30, bx + 2.4, cz + hl - 30, bx + 2.4, cz + hl - 6, bx, cz + hl - 6, '#eef1f3');
+    quad(bx, cz - hl + 6, bx + 2.4, cz - hl + 6, bx + 2.4, cz - hl + 30, bx, cz - hl + 30, '#eef1f3', -12);
+    quad(bx, cz + hl - 30, bx + 2.4, cz + hl - 30, bx + 2.4, cz + hl - 6, bx, cz + hl - 6, '#eef1f3', -12);
   }
 }
 
@@ -396,13 +428,19 @@ export function drawPlane(ctx, plane, cam, w, h, time) {
     ctx.fill();
   }
 
-  const cx = w / 2 + Math.sin(plane.roll) * -10;
-  const cy = h * 0.62 + Math.sin(plane.pitch) * h * 0.16 + (cam.shake ? (Math.random() - 0.5) * cam.shake * 9 : 0);
-  const S = clamp(h / 780, 0.7, 1.25) * 1.02; // plane scale
+  // The sprite is registered to the aeroplane's own projected position,
+  // not pinned to a screen anchor: the wheels meet the same ground the
+  // physics uses, and the size follows the same perspective. Positive
+  // roll is right-wing-down in the physics, and canvas rotation is
+  // clockwise on screen, so the sprite rotates with the same sign.
+  const pp = project(plane.x, plane.y, plane.z);
+  const cx = pp ? pp.x : w / 2;
+  const cy = (pp ? pp.y : h * 0.62) + (cam.shake ? (Math.random() - 0.5) * cam.shake * 9 : 0);
+  const S = pp ? clamp(pp.scale * 0.0465, 0.4, 2.4) : clamp(h / 780, 0.7, 1.25);
 
   ctx.save();
   ctx.translate(cx, cy);
-  ctx.rotate(-plane.roll * 0.82);
+  ctx.rotate(plane.roll * 0.82);
   ctx.scale(S, S);
 
   // Tailplane and fin behind the fuselage.

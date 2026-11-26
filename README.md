@@ -14,7 +14,7 @@ node serve.ts        # then open http://localhost:8080
 
 Or open `game/index.html` through any static file server. Hand the entry in with `mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts`, which copies `game/` and `screenshots/` to the output and writes `dossier.json`.
 
-Controls: W/S pitch · A/D roll · Shift/Ctrl throttle (0–9 direct, mouse wheel nudges) · Q/E rudder · F flaps · G gear · B brakes · mouse steers · P pause · M sound · R restart.
+Controls: W/S pitch · A/D roll · Shift/Z throttle up, X down (0–9 direct, mouse wheel nudges) · Q/E rudder · F flaps · G gear · B brakes · hold the mouse button to steer · P pause · M sound · R restart.
 
 ---
 

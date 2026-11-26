@@ -9,7 +9,7 @@
 
 import { SCORING } from './config.js';
 import { createInput } from './input.js';
-import { createPlane, stepPlane, noteTouchdownSink } from './physics.js';
+import { createPlane, stepPlane } from './physics.js';
 import { buildRings, buildScenery, groundHeight } from './world.js';
 import { createCamera, updateCamera, drawWorld, drawPlane } from './render.js';
 import { drawHud, drawTitle, drawVerdict, drawPaused } from './hud.js';
@@ -29,6 +29,7 @@ function newState() {
     camera: createCamera(),
     nextRing: 0,
     prevAlong: null,
+    prevPos: null,
     score: 0,
     ringPoints: 0,
     scoreRows: null,
@@ -41,7 +42,7 @@ function newState() {
 }
 
 let state = newState();
-const input = createInput();
+const input = createInput(canvas);
 const audio = createAudio();
 
 const params = new URLSearchParams(location.search);
@@ -78,16 +79,23 @@ window.addEventListener('keydown', (ev) => {
 
 function ringCheck() {
   const ring = state.rings[state.nextRing];
-  if (!ring) return;
   const p = state.plane;
+  if (!ring) { state.prevPos = { x: p.x, y: p.y, z: p.z }; return; }
   const fx = Math.sin(ring.heading), fz = Math.cos(ring.heading);
   const rx = fz, rz = -fx;
   const dx = p.x - ring.x, dy = p.y - ring.y, dz = p.z - ring.z;
   const along = dx * fx + dz * fz;
-  const radial = Math.hypot(dx * rx + dz * rz, dy);
-  if (state.prevAlong !== null && state.prevAlong < 0 && along >= 0) {
-    if (radial <= ring.radius) {
-      const centre = radial <= ring.radius * 0.55;
+  // A crossing is judged where the flight path actually pierces the
+  // ring's plane, interpolated between the last two positions — never
+  // at a frame endpoint, which can sit on the far side of the rim.
+  if (state.prevAlong !== null && state.prevPos && state.prevAlong < 0 && along >= 0) {
+    const t = -state.prevAlong / (along - state.prevAlong);
+    const cxp = state.prevPos.x + (p.x - state.prevPos.x) * t - ring.x;
+    const cyp = state.prevPos.y + (p.y - state.prevPos.y) * t - ring.y;
+    const czp = state.prevPos.z + (p.z - state.prevPos.z) * t - ring.z;
+    const radialAtCross = Math.hypot(cxp * rx + czp * rz, cyp);
+    if (radialAtCross <= ring.radius) {
+      const centre = radialAtCross <= ring.radius * 0.55;
       const pts = centre ? SCORING.ringCentre : SCORING.ringEdge;
       state.score += pts;
       state.ringPoints += pts;
@@ -98,13 +106,17 @@ function ringCheck() {
       audio.ring(centre);
     }
   }
-  if (along > ring.radius * 1.4 && radial > ring.radius) {
+  // Past the plane by a clear margin without a scored crossing: missed,
+  // unconditionally — staying inside the ring's radius on the far side
+  // must not leave the target stuck behind the aeroplane.
+  if (ring.state !== 'done' && along > ring.radius * 1.4) {
     ring.state = 'missed';
     state.nextRing += 1;
     if (state.rings[state.nextRing]) state.rings[state.nextRing].state = 'next';
     showBanner(`RING ${ring.index + 1} MISSED`, 1.8);
   }
   state.prevAlong = along;
+  state.prevPos = { x: p.x, y: p.y, z: p.z };
 }
 
 function finishRows(landed, sink) {
@@ -128,8 +140,8 @@ function finishRows(landed, sink) {
 
 function handleEvents(events) {
   for (const ev of events) {
+    if (ev.type === 'gearLocked') showBanner('GEAR IS DOWN AND LOCKED UNDER HER WEIGHT', 1.6);
     if (ev.type === 'touchdown') {
-      noteTouchdownSink(ev.sink);
       audio.thud();
       if (ev.sink > 5) state.camera.shake = 1;
       showBanner(ev.runway === 'far' ? 'TOUCHDOWN AT RIDGE FIELD — ROLL OUT AND STOP' : 'BACK ON THE GROUND', 2.6);
@@ -173,6 +185,12 @@ function frame(ts) {
     audio.update(state.plane);
   } else {
     state.time += dt * (state.mode === 'title' ? 1 : 0);
+    // Off the flight path the world still settles: crash shake decays and
+    // the engine note winds down instead of droning over the verdict.
+    state.camera.shake = Math.max(0, state.camera.shake - dt * 1.8);
+    if (state.mode === 'paused' || state.mode === 'over') {
+      audio.update({ throttle: 0, speed: 0, stalled: false, onGround: true });
+    }
     if (state.mode === 'title' && !frozen) {
       // A slow establishing pan over the departure field.
       state.camera.yaw += dt * 0.05;

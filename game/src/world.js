@@ -107,7 +107,7 @@ export function buildRings() {
       radius,
       heading,
       leg: RING_LEGS[i],
-      state: 'next', // next | done | missed
+      state: i === 0 ? 'next' : 'todo', // next | todo | done | missed
     };
   });
 }

@@ -4,11 +4,11 @@
 // with altitude, speed and heading in plain figures. Title, briefing,
 // pause and verdict screens are drawn here too, over the frozen world.
 
-import { PLANE } from './config.js';
+import { PLANE, WORLD } from './config.js';
 import { CONTROLS_HELP } from './config.js';
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-const pad3 = (n) => String(Math.round(((n % 360) + 360) % 360)).padStart(3, '0');
+const pad3 = (n) => String(((Math.round(n) % 360) + 360) % 360).padStart(3, '0');
 
 export function drawHud(ctx, s, w, h) {
   const p = s.plane;
@@ -28,16 +28,20 @@ export function drawHud(ctx, s, w, h) {
   ctx.textAlign = 'right';
   ctx.fillStyle = '#ffd76a';
   const target = s.rings[s.nextRing];
-  ctx.fillText(target ? `RING ${s.nextRing + 1}/12 · ${target.leg.toUpperCase()}` : 'ALL RINGS FLOWN — LAND AT RIDGE FIELD', w - 16, 29);
+  const doneCount = s.rings.filter((r) => r.state === 'done').length;
+  ctx.fillText(target ? `RING ${s.nextRing + 1}/12 · ${target.leg.toUpperCase()}` : `ROUTE COMPLETE ${doneCount}/12 — LAND AT RIDGE FIELD`, w - 16, 29);
   ctx.textAlign = 'left';
 
-  // Next-ring guide arrow at the top centre: bearing relative to nose.
-  if (target && s.mode === 'fly') {
-    const bearing = Math.atan2(target.x - p.x, target.z - p.z);
+  // Guide arrow at the top centre: bearing relative to nose. With the
+  // rings done it keeps working, now pointing at the destination
+  // threshold instead of vanishing when guidance matters most.
+  const guide = target || { x: WORLD.farRunway.x, z: WORLD.farRunway.z - WORLD.farRunway.len / 2 + 60 };
+  if (s.mode === 'fly') {
+    const bearing = Math.atan2(guide.x - p.x, guide.z - p.z);
     let rel = bearing - p.heading;
     while (rel > Math.PI) rel -= Math.PI * 2;
     while (rel < -Math.PI) rel += Math.PI * 2;
-    const dist = Math.hypot(target.x - p.x, target.z - p.z);
+    const dist = Math.hypot(guide.x - p.x, guide.z - p.z);
     ctx.save();
     ctx.translate(w / 2, 66);
     ctx.rotate(clamp(rel, -1.2, 1.2));
@@ -59,7 +63,7 @@ export function drawHud(ctx, s, w, h) {
     ctx.fillStyle = '#ff5147';
     ctx.fillText('⚠ STALL — nose down, add power', 16, warnY); warnY += 24;
   }
-  if (!p.gearDown && !p.onGround && p.y - s.groundBelow < 130) {
+  if (!p.gearDown && !p.onGround && p.y - s.groundBelow < 130 && (s.nextRing >= 9 || p.verticalSpeed < -2)) {
     ctx.fillStyle = '#ffb52e';
     ctx.fillText('⚠ GEAR UP — press G before landing', 16, warnY); warnY += 24;
   }
@@ -119,7 +123,7 @@ function drawPanel(ctx, s, w, h) {
   ctx.fillStyle = '#9fb4c4';
   const mm = Math.floor(p.elapsed / 60), ss = Math.floor(p.elapsed % 60);
   ctx.fillText(`TIME ${mm}:${String(ss).padStart(2, '0')} · RINGS ${s.rings.filter(r => r.state === 'done').length}/12`, 690, y0 + 38);
-  ctx.fillText('Shift/Ctrl throttle · F flaps · G gear · B brakes', 690, y0 + 62);
+  ctx.fillText('Z/X throttle · F flaps · G gear · B brakes', 690, y0 + 62);
   ctx.fillText(s.mode === 'fly'
     ? (s.rings[s.nextRing] ? 'Fly the amber ring, land at Ridge Field' : 'Land at Ridge Field — gear down, aim for the numbers')
     : '', 690, y0 + 86);
@@ -166,7 +170,7 @@ function drawHorizon(ctx, cx, cy, r, p) {
   ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.clip();
   ctx.fillStyle = '#0a0e12'; ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
   ctx.translate(cx, cy);
-  ctx.rotate(p.roll);
+  ctx.rotate(-p.roll); // the horizon stays with the world, not the airframe
   const lift = clamp(p.pitch * 130, -r, r);
   ctx.fillStyle = '#3f8fd2';
   ctx.fillRect(-r * 1.5, -r * 1.5 + lift, r * 3, r * 1.5);

@@ -27,6 +27,9 @@ export function createPlane() {
     gearDown: true,
     brakes: false,
     onGround: true,
+    hasFlown: false,       // set on the first real takeoff this sortie
+    touchedFar: false,     // set by a real touchdown on the far runway
+    lastTouchdownSink: 0,  // sink of the most recent touchdown, set at contact
     fuel: PLANE.startFuel,
     damage: 0,             // 0..100; 100 is a wreck
     stalled: false,
@@ -45,17 +48,22 @@ export function stepPlane(p, input, dt) {
   const pressed = input.pressedNow || new Set();
 
   // --- controls ---------------------------------------------------------
-  if (pressed.has('KeyG')) { p.gearDown = !p.gearDown; events.push({ type: 'gear', down: p.gearDown }); }
+  if (pressed.has('KeyG')) {
+    // The gear cannot retract under the aeroplane's weight on the ground.
+    if (p.gearDown && p.onGround) events.push({ type: 'gearLocked' });
+    else { p.gearDown = !p.gearDown; events.push({ type: 'gear', down: p.gearDown }); }
+  }
   if (pressed.has('KeyF')) { p.flaps = p.flaps ? 0 : 1; events.push({ type: 'flaps', on: !!p.flaps }); }
   p.brakes = input.keys.has('KeyB') || input.keys.has('Space');
 
-  // Direct throttle keys 0-9 set the lever; Shift/Ctrl walk it; the wheel
-  // nudges it. All three write the same lever.
+  // Direct throttle keys 0-9 set the lever; Shift/Z walk it up, X walks
+  // it down, the wheel nudges it. Plain letters only: Ctrl combinations
+  // belong to the browser (Ctrl+W would close the game mid-flight).
   for (let n = 0; n <= 9; n++) {
     if (pressed.has('Digit' + n)) p.throttle = n / 9;
   }
-  if (input.keys.has('ShiftLeft') || input.keys.has('ShiftRight')) p.throttle += dt * 0.55;
-  if (input.keys.has('ControlLeft') || input.keys.has('ControlRight')) p.throttle -= dt * 0.55;
+  if (input.keys.has('ShiftLeft') || input.keys.has('ShiftRight') || input.keys.has('KeyZ')) p.throttle += dt * 0.55;
+  if (input.keys.has('KeyX')) p.throttle -= dt * 0.55;
   if (input.wheelThrottle) { p.throttle += input.wheelThrottle * 0.07; input.wheelThrottle = 0; }
   if (p.fuel <= 0) p.throttle = 0;
   p.throttle = clamp(p.throttle, 0, 1);
@@ -67,7 +75,7 @@ export function stepPlane(p, input, dt) {
   if (input.keys.has('ArrowDown') || input.keys.has('KeyS')) stickPitch += 1;
   if (input.keys.has('ArrowLeft') || input.keys.has('KeyA')) stickRoll -= 1;
   if (input.keys.has('ArrowRight') || input.keys.has('KeyD')) stickRoll += 1;
-  if (input.mouseSeen && stickPitch === 0 && stickRoll === 0) {
+  if (input.mouseDown && stickPitch === 0 && stickRoll === 0) {
     stickRoll = clamp((input.mouseX - 0.5) * 2.2, -1, 1);
     stickPitch = clamp((input.mouseY - 0.5) * 1.6, -1, 1);
   }
@@ -77,7 +85,9 @@ export function stepPlane(p, input, dt) {
 
   // Control authority fades at low speed: a parked Kestrel does not roll.
   const authority = clamp(p.speed / 24, 0, 1) * (p.onGround ? 0.25 : 1);
-  const targetRoll = stickRoll * 1.05;
+  // On the ground the stick can only lean her a touch; full bank is a
+  // flying control, and a parked aeroplane must not heel over.
+  const targetRoll = stickRoll * (p.onGround ? 0.05 : 1.05);
   p.roll = lerp(p.roll, targetRoll, clamp(dt * (2.2 + 2.4 * authority), 0, 1));
   const targetPitch = stickPitch * -0.42 + (p.flaps ? 0.03 : 0);
   if (!p.onGround) p.pitch = lerp(p.pitch, targetPitch, clamp(dt * 2.4 * Math.max(0.35, authority), 0, 1));
@@ -124,7 +134,10 @@ export function stepPlane(p, input, dt) {
   p.propSpin += dt * (4 + p.throttle * 55 + p.speed * 0.25);
 
   // --- the ground -------------------------------------------------------
-  const ground = groundHeight(p.x, p.z);
+  // Contact happens at the visible surface: over water that is the water
+  // itself, not the seabed underneath it.
+  const terrain = groundHeight(p.x, p.z);
+  const ground = terrain < WORLD.waterLevel ? WORLD.waterLevel : terrain;
   const gearHeight = p.gearDown ? 2 : 1.1;
   if (p.onGround) {
     p.y = ground + gearHeight;
@@ -132,6 +145,7 @@ export function stepPlane(p, input, dt) {
     p.pitch = lerp(p.pitch, p.speed > PLANE.takeOffSpeed - 6 && (stickPitch < -0.2) ? 0.16 : 0.01, clamp(dt * 3, 0, 1));
     if (p.speed >= PLANE.takeOffSpeed && p.pitch > 0.08) {
       p.onGround = false;
+      p.hasFlown = true;
       p.verticalSpeed = 2.4;
       events.push({ type: 'airborne' });
     }
@@ -139,14 +153,17 @@ export function stepPlane(p, input, dt) {
     if (p.speed > 24 && !onRunway(p, WORLD.homeRunway) && !onRunway(p, WORLD.farRunway)) {
       return crash(p, events, 'You left the runway at speed and the rough ground took the gear off.');
     }
-    if (p.speed <= 0.4 && p.throttle === 0) {
-      // Stopped: on the far runway that is a (very slow) arrival; anywhere
-      // else the sortie is simply over.
-      if (onRunway(p, WORLD.farRunway)) return arrive(p, events, 0);
+    if (p.speed <= 0.4 && p.throttle === 0 && p.hasFlown && p.touchedFar && onRunway(p, WORLD.farRunway)) {
+      // Stopped on the destination strip after a real flight and a real
+      // touchdown there: the sortie is complete. Taxiing the whole way
+      // without ever flying earns nothing.
+      return arrive(p, events, p.lastTouchdownSink);
     }
   } else if (p.y <= ground + gearHeight) {
-    // Touchdown.
+    // Touchdown. The sink is recorded on the plane at the moment of
+    // contact, before anything else can overwrite it.
     const sink = -p.verticalSpeed;
+    p.lastTouchdownSink = sink;
     p.y = ground + gearHeight;
     const onFar = onRunway(p, WORLD.farRunway);
     const onHome = onRunway(p, WORLD.homeRunway);
@@ -157,11 +174,17 @@ export function stepPlane(p, input, dt) {
       if (isWaterSurface(p)) return crash(p, events, 'You ditched in the water short of the field.');
       return crash(p, events, 'You put down off the runway and the rough valley floor wrecked the undercarriage.');
     }
+    // The pose is judged too: arrive along the strip, wings near level.
+    let axisDiff = Math.abs(((p.heading % Math.PI) + Math.PI) % Math.PI);
+    if (axisDiff > Math.PI / 2) axisDiff = Math.PI - axisDiff;
+    if (axisDiff > 0.5) return crash(p, events, 'You touched down sideways across the strip and the gear folded.');
+    if (Math.abs(p.roll) > 0.45) return crash(p, events, 'A wingtip dug in at touchdown and cartwheeled the Kestrel.');
     if (sink > PLANE.maxSinkForFirm) {
       p.damage = Math.min(100, p.damage + 45);
       events.push({ type: 'hardLanding', sink });
     }
     p.onGround = true;
+    if (onFar) p.touchedFar = true;
     p.pitch = 0.01;
     events.push({ type: 'touchdown', sink, runway: onFar ? 'far' : 'home' });
     if (onFar && sink <= PLANE.maxSinkForFirm) {
@@ -177,13 +200,11 @@ export function stepPlane(p, input, dt) {
   if (p.damage >= 100) return crash(p, events, 'The damage added up and the Kestrel came apart.');
 
   // Stopped on the far runway after a touchdown rollout.
-  if (p.onGround && onRunway(p, WORLD.farRunway) && p.z > WORLD.homeRunway.z + 1000 && p.speed < 1.2) {
-    return arrive(p, events, lastSink);
+  if (p.onGround && p.touchedFar && onRunway(p, WORLD.farRunway) && p.z > WORLD.homeRunway.z + 1000 && p.speed < 1.2) {
+    return arrive(p, events, p.lastTouchdownSink);
   }
   return events;
 }
-
-let lastSink = 0;
 
 function isWaterSurface(p) {
   return p.y < WORLD.waterLevel + 3 && groundHeight(p.x, p.z) < WORLD.waterLevel;
@@ -208,7 +229,3 @@ function arrive(p, events, sink) {
   events.push({ type: 'landed', sink });
   return events;
 }
-
-// Called by main.js whenever a touchdown event lands, so the arrival
-// verdict can quote the sink rate that actually happened.
-export function noteTouchdownSink(sink) { lastSink = sink; }

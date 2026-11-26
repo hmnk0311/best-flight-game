@@ -59,9 +59,9 @@ export const RING_LEGS = [
 export const CONTROLS_HELP = [
   'W / S or ↑ / ↓ — pitch',
   'A / D or ← / → — roll and turn',
-  'Shift / Ctrl — throttle up / down (or 0–9 direct)',
+  'Shift / Z — throttle up · X — throttle down (or 0–9 direct)',
   'Q / E — rudder',
   'F — flaps · G — landing gear · B — wheel brakes',
-  'Mouse — steer toward the pointer · wheel — throttle',
+  'Mouse — hold the button and move to steer · wheel — throttle',
   'P — pause · M — sound · R — restart the sortie',
 ];

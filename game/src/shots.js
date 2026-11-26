@@ -23,8 +23,9 @@ export function applyShot(state, name) {
     p.heading = Math.atan2(ring.x - p.x, ring.z - p.z);
     p.roll = 0.42; p.pitch = -0.02;
     p.speed = 54; p.throttle = 0.72; p.gearDown = false; p.flaps = 0;
+    p.onGround = false; p.hasFlown = true;
     p.fuel = 64; p.damage = 0; p.elapsed = 196;
-    state.score = 940;
+    state.score = 870; // 7 rings: five centred (750) + two clipped (120)
     state.banner = { text: 'RING 8 OF 12 — OLD TOWN', until: 9999 };
   } else if (name === 'gorge') {
     // Low in the river gorge, ring 4 ahead between the walls.
@@ -34,21 +35,23 @@ export function applyShot(state, name) {
     p.heading = Math.atan2(ring.x - p.x, ring.z - p.z);
     p.roll = -0.3; p.pitch = 0.01;
     p.speed = 58; p.throttle = 0.8; p.gearDown = false;
+    p.onGround = false; p.hasFlown = true;
     p.fuel = 78; p.elapsed = 121;
-    state.score = 450;
+    state.score = 450; // 3 rings, all centred
     state.banner = { text: 'RIVER GORGE — MIND THE WALLS', until: 9999 };
   } else if (name === 'final') {
-    // Short final for Ridge Field: gear and flaps down, runway centred,
-    // the last gate behind and the strip filling the windscreen.
-    markRings(state, 12);
-    const rwy = WORLD.farRunway;
-    p.x = rwy.x + 6; p.z = rwy.z - 430; p.y = groundHeight(rwy.x, rwy.z) + 52;
-    p.heading = 0.012; p.roll = 0.04; p.pitch = -0.07;
-    p.speed = 33; p.throttle = 0.34; p.gearDown = true; p.flaps = 1;
-    p.verticalSpeed = -2.6;
-    p.fuel = 31; p.elapsed = 298;
-    state.score = 1740;
-    state.banner = { text: 'FINAL — RIDGE FIELD, GEAR DOWN', until: 9999 };
+    // On approach to the final gate, which hangs over the Ridge Field
+    // strip: cross it, then land. Gear and flaps down, strip ahead.
+    markRings(state, 11);
+    const gate = state.rings[11];
+    p.x = gate.x + 4; p.z = gate.z - 190; p.y = gate.y + 4;
+    p.heading = 0.012; p.roll = 0.04; p.pitch = -0.05;
+    p.speed = 34; p.throttle = 0.34; p.gearDown = true; p.flaps = 1;
+    p.verticalSpeed = -1.8;
+    p.onGround = false; p.hasFlown = true;
+    p.fuel = 33; p.elapsed = 262;
+    state.score = 1470; // 11 rings: nine centred (1350) + two clipped (120)
+    state.banner = { text: 'FINAL GATE — THEN LAND AT RIDGE FIELD', until: 9999 };
   } else if (name === 'landed' || name === 'end') {
     // Rolled to a stop on Ridge Field with the verdict panel up.
     markRings(state, 12);
@@ -59,9 +62,9 @@ export function applyShot(state, name) {
     p.onGround = true; p.fuel = 29; p.elapsed = 286;
     p.result = 'landed';
     p.resultText = 'Greased it. The tower is buying the coffee.';
-    state.score = 2390;
+    state.score = 2470; // the same sortie as 'final', gate centred: 1470 + 150
     state.scoreRows = [
-      'Rings: 11 of 12 through — 1540 pts',
+      'Rings: 12 of 12 through — 1620 pts',
       'Landing: smooth at 1.8 m/s sink — 500 pts',
       'Fuel in hand: 29% — 174 pts',
       'Inside par time — 176 pts',
